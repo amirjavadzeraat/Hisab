@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101827">
+<title>{{ title or 'حساب | Hisab' }}</title>
+<link rel="preload" href="{{ url_for('static',filename='fonts/IRANYekanXVF.woff') }}" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+{% if me %}
+<div class="app-shell">
+<aside class="sidebar">
+<a class="brand" href="{{ url_for('home') }}"><span class="brand-mark">H</span><span><b>حساب</b><small>HISAB FINANCE</small></span></a>
+<div class="side-caption">فضای کاری</div>
+<nav class="side-nav">
+<a href="{{url_for('dashboard')}}" class="{{'active' if request.endpoint=='dashboard' else ''}}"><span class="nav-ico">⌂</span> نمای کلی</a>
+<a href="{{url_for('transactions')}}" class="{{'active' if request.endpoint in ['transactions','edit_transaction','delete_transaction'] else ''}}"><span class="nav-ico">↕</span> تراکنش‌ها</a>
+<a href="{{url_for('planned')}}" class="{{'active' if request.endpoint in ['planned','mark_paid'] else ''}}"><span class="nav-ico">◷</span> پرداخت‌های آینده</a>
+{% if me.role=='admin' %}
+<div class="side-caption">مدیریت سامانه</div>
+<a href="{{url_for('admin_home')}}" class="{{'active' if request.endpoint in ['admin_home','admin_user','toggle_user'] else ''}}"><span class="nav-ico">▦</span> پنل مدیریت</a>
+<a href="{{url_for('admin_logs')}}" class="{{'active' if request.endpoint=='admin_logs' else ''}}"><span class="nav-ico">≡</span> گزارش فعالیت‌ها</a>
+<a href="{{url_for('admin_query')}}" class="{{'active' if request.endpoint=='admin_query' else ''}}"><span class="nav-ico">⌘</span> کنسول دیتابیس</a>
+{% endif %}
+</nav>
+<div class="sidebar-bottom"><div class="profile-chip"><span class="avatar">{{me.username[:1]|upper}}</span><span class="profile-meta"><b>{{me.username}}</b><small>{{'مدیر سامانه' if me.role=='admin' else 'حساب شخصی'}}</small></span></div><a class="logout" href="{{url_for('logout')}}">خروج از حساب ↗</a></div>
+</aside>
+<div class="main-area"><main class="page-wrap">
+{% else %}
+<div class="auth-layout">
+<a class="auth-brand" href="{{url_for('home')}}"><span class="brand-mark">H</span><span><b>حساب</b><small>HISAB FINANCE</small></span></a>
+<main class="auth-main">
+{% endif %}
+{% with messages=get_flashed_messages(with_categories=true) %}
+{% for cat,msg in messages %}<div class="flash {{cat}}"><span>{{msg}}</span><button type="button" onclick="this.parentElement.remove()">×</button></div>{% endfor %}
+{% endwith %}
+{% block content %}{% endblock %}
+{% if me %}
+<footer class="footer">حساب · مدیریت آگاهانه‌تر پول، هر روز</footer>
+</main></div></div>
+{% else %}
+</main><div class="auth-foot">یک نگاه روشن‌تر به دخل‌وخرج</div></div>
+{% endif %}
+</body></html>

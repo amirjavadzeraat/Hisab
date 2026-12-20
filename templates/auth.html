@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block content %}
+<section class="auth-card">
+<div class="auth-symbol">◈</div><div class="eyebrow">HISAB / PERSONAL FINANCE</div>
+<h1>{{ 'حساب خودت را بساز' if mode=='register' else 'خوش برگشتی!' }}</h1>
+<p class="muted">{{ 'برای شروع مدیریت مالی، چند ثانیه وقت بگذار.' if mode=='register' else 'برای ادامه، وارد حساب کاربری‌ات شو.' }}</p>
+<form method="post" class="auth-form">
+<label for="username">نام کاربری</label><input id="username" name="username" required minlength="3" maxlength="32" autocomplete="username" placeholder="مثلاً armin_12">
+<label for="password">رمز عبور</label><input id="password" type="password" name="password" required minlength="8" autocomplete="{{ 'new-password' if mode=='register' else 'current-password' }}" placeholder="حداقل ۸ نویسه">
+{% if mode=='register' %}<small class="field-hint">نام کاربری فقط می‌تواند شامل حروف انگلیسی، عدد، نقطه، خط تیره و زیرخط باشد.</small>{% endif %}
+<button class="btn primary full" type="submit">{{ 'ساخت حساب کاربری' if mode=='register' else 'ورود به حساب' }} <span>←</span></button>
+</form>
+<div class="auth-switch">{{ 'قبلاً حساب ساخته‌ای؟' if mode=='register' else 'هنوز حساب نداری؟' }} <a href="{{url_for('login' if mode=='register' else 'register')}}">{{ 'وارد شو' if mode=='register' else 'ثبت‌نام کن' }}</a></div>
+<div class="auth-secure">♧ اطلاعات مالی هر حساب خصوصی نگه داشته می‌شود.</div>
+</section>{% endblock %}
