@@ -22,7 +22,7 @@
 <div class="side-caption">مدیریت سامانه</div>
 <a href="{{url_for('admin_home')}}" class="{{'active' if request.endpoint in ['admin_home','admin_user','toggle_user'] else ''}}"><span class="nav-ico">▦</span> پنل مدیریت</a>
 <a href="{{url_for('admin_logs')}}" class="{{'active' if request.endpoint=='admin_logs' else ''}}"><span class="nav-ico">≡</span> گزارش فعالیت‌ها</a>
-<a href="{{url_for('admin_query')}}" class="{{'active' if request.endpoint=='admin_query' else ''}}"><span class="nav-ico">⌘</span> کنسول دیتابیس</a>
+<a href="{{url_for('admin_query')}}" class="{{'active' if request.endpoint=='admin_query' else ''}}"><span class="nav-ico">⌘</span> کنسول پیشرفته دیتابیس</a>
 {% endif %}
 </nav>
 <div class="sidebar-bottom"><div class="profile-chip"><span class="avatar">{{me.username[:1]|upper}}</span><span class="profile-meta"><b>{{me.username}}</b><small>{{'مدیر سامانه' if me.role=='admin' else 'حساب شخصی'}}</small></span></div><a class="logout" href="{{url_for('logout')}}">خروج از حساب ↗</a></div>

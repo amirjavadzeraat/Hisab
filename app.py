@@ -20,6 +20,55 @@ def db():
     con.execute("PRAGMA foreign_keys=ON")
     return con
 
+def history_db():
+    # Keep the history database beside the main DB so both persist on the same Railway Volume.
+    path = DB_PATH + ".history.sqlite"
+    h = sqlite3.connect(path)
+    h.row_factory = sqlite3.Row
+    h.execute("""CREATE TABLE IF NOT EXISTS changes(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        reason TEXT NOT NULL,
+        sql_text TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        before_blob BLOB NOT NULL,
+        after_blob BLOB NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0
+    )""")
+    h.commit()
+    return h
+
+def database_snapshot():
+    source = sqlite3.connect(DB_PATH)
+    memory = sqlite3.connect(":memory:")
+    try:
+        source.backup(memory)
+        return memory.serialize()
+    finally:
+        memory.close()
+        source.close()
+
+def restore_database(blob):
+    memory = sqlite3.connect(":memory:")
+    target = sqlite3.connect(DB_PATH)
+    try:
+        memory.deserialize(blob)
+        memory.backup(target)
+        target.commit()
+    finally:
+        target.close()
+        memory.close()
+
+def split_sql_script(script):
+    statements=[]; current=""
+    for line in script.splitlines(True):
+        current += line
+        if sqlite3.complete_statement(current):
+            if current.strip(): statements.append(current.strip())
+            current=""
+    if current.strip():
+        raise ValueError("دستور SQL ناقص است یا با ; پایان نیافته است.")
+    return statements
+
 def init_db():
     with db() as c:
         c.executescript("""
@@ -320,23 +369,88 @@ def admin_logs():
 @app.route("/admin/query", methods=["GET","POST"])
 @admin_required
 def admin_query():
-    result=[]; columns=[]; error=None; query=""
-    if request.method=="POST":
-        query=request.form.get("query","").strip()
-        # Only read-only SQL. Block stacked statements and write/DDL operations.
-        clean=re.sub(r"/\*.*?\*/|--[^\n]*", "", query, flags=re.S).strip()
-        if ";" in clean.rstrip(";") or not re.match(r"^(SELECT|PRAGMA\s+(table_info|table_list|foreign_key_list|index_list|index_info))\b",clean,re.I):
-            error="فقط SELECT و PRAGMAهای اطلاعاتی مجاز هستند. عملیات تغییر دیتابیس از این بخش غیرفعال است."
-        else:
-            try:
-                with db() as c:
-                    c.execute("PRAGMA query_only=ON")
-                    cur=c.execute(clean)
-                    columns=[d[0] for d in cur.description or []]
-                    result=cur.fetchmany(200)
-                log("admin.query", clean[:300])
-            except Exception as e: error=str(e)[:300]
-    return render_template("query.html", query=query, columns=columns, result=result, error=error)
+    result=[]; columns=[]; error=None; query=""; reason=""; changed=False
+    h = history_db()
+    try:
+        if request.method == "POST":
+            action=request.form.get("action", "run")
+            if action in ("undo", "redo"):
+                selected=request.form.get("change_id", "")
+                if action == "undo":
+                    row=h.execute("SELECT * FROM changes WHERE undone=0 ORDER BY id DESC LIMIT 1").fetchone()
+                    if not row or str(row["id"]) != selected:
+                        error="فقط آخرین تغییرِ انجام‌شده قابل بازگردانی است؛ ابتدا تغییرات جدیدتر را برگردانید."
+                    else:
+                        restore_database(row["before_blob"])
+                        h.execute("UPDATE changes SET undone=1 WHERE id=?", (row["id"],)); h.commit()
+                        log("admin.db.undo", "بازگردانی تغییر: " + row["reason"][:350])
+                        flash("تغییر انتخاب‌شده با موفقیت بازگردانی شد.", "success")
+                        return redirect(url_for("admin_query"))
+                else:
+                    row=h.execute("SELECT * FROM changes WHERE undone=1 ORDER BY id ASC LIMIT 1").fetchone()
+                    if not row or str(row["id"]) != selected:
+                        error="فقط آخرین تغییرِ بازگردانی‌شده قابل اجرای مجدد است."
+                    else:
+                        restore_database(row["after_blob"])
+                        h.execute("UPDATE changes SET undone=0 WHERE id=?", (row["id"],)); h.commit()
+                        log("admin.db.redo", "اجرای مجدد تغییر: " + row["reason"][:350])
+                        flash("تغییر با موفقیت دوباره اعمال شد.", "success")
+                        return redirect(url_for("admin_query"))
+            else:
+                query=request.form.get("query", "").strip()
+                reason=request.form.get("reason", "").strip()
+                if not query:
+                    error="دستور SQL را وارد کن."
+                elif not reason:
+                    error="برای ثبت عملیات، نوشتن دلیل الزامی است."
+                else:
+                    try:
+                        statements=split_sql_script(query)
+                        if not statements: raise ValueError("دستور SQL معتبر نیست.")
+                        forbidden=re.compile(r"^\s*(ATTACH|DETACH|VACUUM|BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b", re.I)
+                        if any(forbidden.match(x) for x in statements):
+                            raise ValueError("این دستور مدیریتی در کنسول اجرا نمی‌شود.")
+                        is_read_only=all(re.match(r"^\s*(SELECT|EXPLAIN)\b", x, re.I) or re.match(r"^\s*PRAGMA\s+(table_info|table_list|foreign_key_list|index_list|index_info)\b",x,re.I) for x in statements)
+                        if is_read_only:
+                            with db() as c:
+                                c.execute("PRAGMA query_only=ON")
+                                for st in statements:
+                                    cur=c.execute(st)
+                                    if cur.description:
+                                        columns=[d[0] for d in cur.description]
+                                        result=cur.fetchmany(200)
+                            log("admin.query", query[:300])
+                        else:
+                            before=database_snapshot()
+                            with db() as c:
+                                c.execute("BEGIN IMMEDIATE")
+                                last=None
+                                for st in statements:
+                                    last=c.execute(st)
+                                c.commit()
+                                if last is not None and last.description:
+                                    columns=[d[0] for d in last.description]
+                                    result=last.fetchmany(200)
+                            after=database_snapshot()
+                            # A new write invalidates the redo branch.
+                            h.execute("DELETE FROM changes WHERE undone=1")
+                            h.execute("INSERT INTO changes(reason,sql_text,created_at,before_blob,after_blob,undone) VALUES(?,?,?,?,?,0)",
+                                      (reason,query,now(),sqlite3.Binary(before),sqlite3.Binary(after)))
+                            h.commit(); changed=True
+                            log("admin.db.change", reason[:350])
+                            flash("تغییر دیتابیس ثبت شد و نسخه قبل و بعد آن ذخیره شد.", "success")
+                            return redirect(url_for("admin_query"))
+                    except Exception as e:
+                        error=str(e)[:500]
+        changes=h.execute("SELECT id,reason,sql_text,created_at,undone FROM changes ORDER BY id DESC LIMIT 100").fetchall()
+        undo=h.execute("SELECT id FROM changes WHERE undone=0 ORDER BY id DESC LIMIT 1").fetchone()
+        redo=h.execute("SELECT id FROM changes WHERE undone=1 ORDER BY id ASC LIMIT 1").fetchone()
+    finally:
+        h.close()
+    return render_template("query.html", query=query, reason=reason, columns=columns,
+                           result=result, error=error, changes=changes,
+                           undo_id=undo["id"] if undo else None,
+                           redo_id=redo["id"] if redo else None)
 
 @app.errorhandler(403)
 def forbidden(e): return render_template("error.html", code=403, message="دسترسی به این بخش مجاز نیست."),403
